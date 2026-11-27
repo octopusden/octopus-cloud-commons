@@ -18,6 +18,8 @@ import java.util.concurrent.Executor
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledThreadPoolExecutor
 
+// RedissonClient and ObjectMapper are provided by the importing application, not by this library.
+@Suppress("SpringJavaInjectionPointsAutowiringInspection")
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(DeferredResultProperties::class)
 class DeferredResultConfiguration {

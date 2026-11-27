@@ -79,7 +79,7 @@ val valkeyPortForward = tasks.register("valkeyPortForward") {
                 .readText()
             throw GradleException(
                 "Failed to start port-forward to $service " +
-                        "in namespace $namespace.\n$output",
+                    "in namespace $namespace.\n$output",
             )
         }
 
