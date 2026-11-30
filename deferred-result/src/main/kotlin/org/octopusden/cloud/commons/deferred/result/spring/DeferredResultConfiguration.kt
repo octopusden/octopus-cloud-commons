@@ -8,6 +8,8 @@ import org.octopusden.cloud.commons.deferred.result.serialize.JacksonDeferredRes
 import org.octopusden.cloud.commons.deferred.result.storage.DeferredResultStorage
 import org.octopusden.cloud.commons.deferred.result.storage.ValkeyDeferredResultStorage
 import org.redisson.api.RedissonClient
+import org.springframework.beans.factory.DisposableBean
+import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.context.properties.EnableConfigurationProperties
@@ -22,7 +24,10 @@ import java.util.concurrent.ScheduledThreadPoolExecutor
 @Suppress("SpringJavaInjectionPointsAutowiringInspection")
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(DeferredResultProperties::class)
-class DeferredResultConfiguration {
+class DeferredResultConfiguration : DisposableBean {
+    private var ownedExecutor: ThreadPoolTaskExecutor? = null
+    private var ownedScheduler: ScheduledExecutorService? = null
+
     @Bean
     @ConditionalOnMissingBean
     fun deferredResultStorage(
@@ -38,40 +43,19 @@ class DeferredResultConfiguration {
     @ConditionalOnMissingBean
     fun deferredResultSerializer(objectMapper: ObjectMapper): DeferredResultSerializer = JacksonDeferredResultSerializer(objectMapper)
 
-    @Bean(name = [DEFERRED_RESULT_EXECUTOR])
-    @ConditionalOnMissingBean(name = [DEFERRED_RESULT_EXECUTOR])
-    fun deferredResultExecutor(properties: DeferredResultProperties): ThreadPoolTaskExecutor =
-        ThreadPoolTaskExecutor().apply {
-            val executor = properties.executor
-
-            executor.corePoolSize.let { corePoolSize = it }
-            executor.maxPoolSize.let { maxPoolSize = it }
-            executor.queueCapacity.let { queueCapacity = it }
-            executor.keepAliveSeconds?.let { keepAliveSeconds = it }
-            executor.allowCoreThreadTimeout?.let { setAllowCoreThreadTimeOut(it) }
-            executor.preStartAllCoreThreads?.let { setPrestartAllCoreThreads(it) }
-
-            setThreadNamePrefix(DEFERRED_RESULT_THREAD_NAME_PREFIX)
-        }
-
-    @Bean(name = [RENEWAL_SCHEDULER], destroyMethod = "shutdownNow")
-    @ConditionalOnMissingBean(name = [RENEWAL_SCHEDULER])
-    fun deferredResultHeartbeatScheduler(properties: DeferredResultProperties): ScheduledExecutorService =
-        ScheduledThreadPoolExecutor(properties.heartbeatSchedulerPoolSize) { task -> Thread(task, "deferred-result-heartbeat") }.apply {
-            removeOnCancelPolicy = true
-        }
-
     @Bean
     @ConditionalOnMissingBean
     fun deferredResultManager(
         deferredResultStorage: DeferredResultStorage,
         deferredResultSerializer: DeferredResultSerializer,
-        @Qualifier(DEFERRED_RESULT_EXECUTOR)
-        executor: Executor,
-        @Qualifier(RENEWAL_SCHEDULER) renewalScheduler: ScheduledExecutorService,
         properties: DeferredResultProperties,
-    ): DeferredResultManager =
-        DefaultDeferredResultManager(
+        @Qualifier(DEFERRED_RESULT_EXECUTOR) executorProvider: ObjectProvider<Executor>,
+        @Qualifier(RENEWAL_SCHEDULER) schedulerProvider: ObjectProvider<ScheduledExecutorService>,
+    ): DeferredResultManager {
+        val executor = executorProvider.getIfAvailable() ?: newDeferredResultExecutor(properties).also { ownedExecutor = it }
+        val renewalScheduler = schedulerProvider.getIfAvailable() ?: newHeartbeatScheduler(properties).also { ownedScheduler = it }
+
+        return DefaultDeferredResultManager(
             deferredResultStorage = deferredResultStorage,
             serializer = deferredResultSerializer,
             executor = executor,
@@ -81,6 +65,33 @@ class DeferredResultConfiguration {
             cancelRetryInterval = properties.cancelRetryInterval,
             publishRetry = properties.publishRetry,
         )
+    }
+
+    override fun destroy() {
+        ownedExecutor?.shutdown()
+        ownedScheduler?.shutdownNow()
+    }
+
+    private fun newDeferredResultExecutor(properties: DeferredResultProperties): ThreadPoolTaskExecutor {
+        val config = properties.executor
+
+        return ThreadPoolTaskExecutor().apply {
+            corePoolSize = config.corePoolSize
+            maxPoolSize = config.maxPoolSize
+            queueCapacity = config.queueCapacity
+            config.keepAliveSeconds?.let { keepAliveSeconds = it }
+            config.allowCoreThreadTimeout?.let { setAllowCoreThreadTimeOut(it) }
+            config.preStartAllCoreThreads?.let { setPrestartAllCoreThreads(it) }
+
+            setThreadNamePrefix(DEFERRED_RESULT_THREAD_NAME_PREFIX)
+            initialize()
+        }
+    }
+
+    private fun newHeartbeatScheduler(properties: DeferredResultProperties): ScheduledExecutorService =
+        ScheduledThreadPoolExecutor(properties.heartbeatSchedulerPoolSize) { task -> Thread(task, "deferred-result-heartbeat") }.apply {
+            removeOnCancelPolicy = true
+        }
 
     companion object {
         const val RENEWAL_SCHEDULER = "deferredResultHeartbeatScheduler"

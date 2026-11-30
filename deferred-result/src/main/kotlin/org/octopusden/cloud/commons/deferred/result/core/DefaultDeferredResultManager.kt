@@ -69,7 +69,6 @@ class DefaultDeferredResultManager(
                 var publishOwnsHeartbeat = false
                 try {
                     if (lease.verifyOwnership(requestId, processingValue)) {
-                        publishOwnsHeartbeat = true
                         executeOperation(
                             requestId = requestId,
                             ownerId = ownerId,
@@ -77,6 +76,7 @@ class DefaultDeferredResultManager(
                             operation = operation,
                             heartbeat = activeHeartbeat,
                         )
+                        publishOwnsHeartbeat = true
                     }
                 } finally {
                     if (!publishOwnsHeartbeat) {

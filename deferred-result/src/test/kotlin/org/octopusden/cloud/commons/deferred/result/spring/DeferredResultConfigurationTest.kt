@@ -9,6 +9,8 @@ import org.octopusden.cloud.commons.deferred.result.storage.DeferredResultStorag
 import org.redisson.api.RedissonClient
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
 import java.lang.reflect.Proxy
+import java.util.concurrent.Executor
+import java.util.concurrent.ScheduledExecutorService
 
 class DeferredResultConfigurationTest {
     private val runner = ApplicationContextRunner()
@@ -21,8 +23,8 @@ class DeferredResultConfigurationTest {
         runner.run { context ->
             assertThat(context).hasSingleBean(DeferredResultManager::class.java)
             assertThat(context).hasSingleBean(DeferredResultStorage::class.java)
-            assertThat(context).hasBean(DeferredResultConfiguration.DEFERRED_RESULT_EXECUTOR)
-            assertThat(context).hasBean(DeferredResultConfiguration.RENEWAL_SCHEDULER)
+            assertThat(context).doesNotHaveBean(Executor::class.java)
+            assertThat(context).doesNotHaveBean(ScheduledExecutorService::class.java)
         }
     }
 
@@ -33,11 +35,13 @@ class DeferredResultConfigurationTest {
                 "deferred-result.processing-ttl=20m",
                 "deferred-result.result-ttl=5m",
                 "deferred-result.cancel-retry-interval=15s",
+                "deferred-result.heartbeat-scheduler-pool-size=3",
             ).run { context ->
                 val properties = context.getBean(DeferredResultProperties::class.java)
                 assertThat(properties.processingTtl).isEqualTo(java.time.Duration.ofMinutes(20))
                 assertThat(properties.resultTtl).isEqualTo(java.time.Duration.ofMinutes(5))
                 assertThat(properties.cancelRetryInterval).isEqualTo(java.time.Duration.ofSeconds(15))
+                assertThat(properties.heartbeatSchedulerPoolSize).isEqualTo(3)
             }
     }
 
@@ -47,6 +51,9 @@ class DeferredResultConfigurationTest {
             runner.withPropertyValues("deferred-result.$property=0ms").run { context ->
                 assertThat(context).hasFailed()
             }
+        }
+        runner.withPropertyValues("deferred-result.heartbeat-scheduler-pool-size=0").run { context ->
+            assertThat(context).hasFailed()
         }
     }
 

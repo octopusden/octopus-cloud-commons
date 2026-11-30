@@ -601,6 +601,9 @@ class DeferredResultManagerIntegrationTest {
         Thread.sleep(700)
         retry()
         pending.single().run()
+        await().atMost(Duration.ofSeconds(10)).until {
+            manager.get<String>(requestId, String::class.java)?.status == DeferredResultStatus.COMPLETED
+        }
         assertEquals("first", manager.get<String>(requestId, String::class.java)?.result)
     }
 
