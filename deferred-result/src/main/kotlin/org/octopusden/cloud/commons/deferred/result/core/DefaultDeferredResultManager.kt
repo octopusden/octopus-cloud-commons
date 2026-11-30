@@ -12,8 +12,10 @@ import java.lang.reflect.Type
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.Executor
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 
 class DefaultDeferredResultManager(
     private val deferredResultStorage: DeferredResultStorage,
@@ -64,12 +66,22 @@ class DefaultDeferredResultManager(
             heartbeat = lease.startHeartbeat(requestId, processingValue)
             val activeHeartbeat = heartbeat
             executor.execute {
+                var publishOwnsHeartbeat = false
                 try {
                     if (lease.verifyOwnership(requestId, processingValue)) {
-                        executeOperation(requestId, ownerId, processingValue, operation)
+                        publishOwnsHeartbeat = true
+                        executeOperation(
+                            requestId = requestId,
+                            ownerId = ownerId,
+                            processingValue = processingValue,
+                            operation = operation,
+                            heartbeat = activeHeartbeat,
+                        )
                     }
                 } finally {
-                    activeHeartbeat.cancel(false)
+                    if (!publishOwnsHeartbeat) {
+                        activeHeartbeat.cancel(false)
+                    }
                 }
             }
         } catch (e: Exception) {
@@ -112,6 +124,7 @@ class DefaultDeferredResultManager(
         ownerId: String,
         processingValue: String,
         operation: () -> T,
+        heartbeat: ScheduledFuture<*>,
     ) {
         val result =
             try {
@@ -151,36 +164,47 @@ class DefaultDeferredResultManager(
                     ),
                 )
             }
-
-        publish(requestId, processingValue, value)
+        attemptPublish(
+            requestId = requestId,
+            processingValue = processingValue,
+            value = value,
+            attempt = 1,
+            heartbeat = heartbeat,
+        )
     }
 
-    private fun publish(
+    private fun attemptPublish(
         requestId: String,
         processingValue: String,
         value: String,
+        attempt: Int,
+        heartbeat: ScheduledFuture<*>,
     ) {
-        for (attempt in 1..publishRetry.maxAttempts) {
-            try {
-                val published = deferredResultStorage.completeProcessing(requestId, processingValue, value, resultTtl) ||
-                    deferredResultStorage.find(requestId) == value
-                if (!published) {
-                    log.warn("Cannot publish deferred result for request {}: processing marker expired or was replaced", requestId)
-                }
-                return
-            } catch (e: Exception) {
-                if (attempt == publishRetry.maxAttempts) {
-                    log.error("Failed to publish deferred result for request {}; keeping marker until expiry", requestId, e)
-                    return
-                }
-                log.warn("Failed to publish deferred result for request {} (attempt {})", requestId, attempt, e)
+        try {
+            val published = deferredResultStorage.completeProcessing(requestId, processingValue, value, resultTtl) ||
+                deferredResultStorage.find(requestId) == value
+            if (!published) {
+                log.warn("Cannot publish deferred result for request {}: processing marker expired or was replaced", requestId)
             }
-            try {
-                Thread.sleep(publishRetry.delay.toMillis())
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
+            heartbeat.cancel(false)
+            return
+        } catch (e: Exception) {
+            if (attempt == publishRetry.maxAttempts) {
+                log.error("Failed to publish deferred result for request {}; keeping marker until expiry", requestId, e)
+                heartbeat.cancel(false)
                 return
             }
+            log.warn("Failed to publish deferred result for request {} (attempt {})", requestId, attempt, e)
+        }
+        try {
+            renewalScheduler.schedule(
+                { attemptPublish(requestId, processingValue, value, attempt + 1, heartbeat) },
+                publishRetry.delay.toMillis(),
+                TimeUnit.MILLISECONDS,
+            )
+        } catch (e: RejectedExecutionException) {
+            log.error("Cannot schedule publish retry for request {}; keeping marker until expiry", requestId, e)
+            heartbeat.cancel(false)
         }
     }
 

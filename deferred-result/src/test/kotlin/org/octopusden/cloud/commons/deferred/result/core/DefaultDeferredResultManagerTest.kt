@@ -182,6 +182,36 @@ class DefaultDeferredResultManagerTest {
         }
     }
 
+    @Test
+    fun retriesPublishOnSchedulerWithoutBlockingExecutor() {
+        val storage = FakeStorage(publishFailuresRemaining = 2)
+        val scheduler = ManualScheduler()
+
+        try {
+            val manager = newManager(storage, scheduler)
+
+            manager.execute("request", String::class.java) { "value" }
+
+            val heartbeat = scheduler.recorded[0]
+            val publishRetry = scheduler.recorded[1]
+            assertEquals(0, heartbeat.future.cancelCount)
+            assertEquals(1500, publishRetry.unit.toMillis(publishRetry.initialDelay))
+
+            publishRetry.command.run()
+            assertEquals(0, heartbeat.future.cancelCount)
+
+            scheduler.recorded[2].command.run()
+            assertEquals(1, heartbeat.future.cancelCount)
+
+            val completed = manager.get<String>("request", String::class.java)
+            assertEquals(DeferredResultStatus.COMPLETED, completed?.status)
+            assertEquals("value", completed?.result)
+        } finally {
+            scheduler.shutdownNow()
+            scheduler.awaitTermination(5, TimeUnit.SECONDS)
+        }
+    }
+
     private fun newManager(
         storage: DeferredResultStorage,
         scheduler: ScheduledExecutorService,
@@ -202,6 +232,7 @@ class DefaultDeferredResultManagerTest {
         var renewalError: Exception? = null,
         var renewalResult: Boolean = true,
         var cancelFailuresRemaining: Int = 0,
+        var publishFailuresRemaining: Int = 0,
     ) : DeferredResultStorage {
         private val markers = mutableMapOf<String, String>()
         private val results = mutableMapOf<String, String>()
@@ -243,6 +274,10 @@ class DefaultDeferredResultManagerTest {
             completedValue: String,
             ttl: Duration,
         ): Boolean {
+            if (publishFailuresRemaining > 0) {
+                publishFailuresRemaining--
+                error("valkey unavailable")
+            }
             if (markers[requestId] != expectedValue) {
                 return false
             }
@@ -319,6 +354,16 @@ class DefaultDeferredResultManagerTest {
             unit: TimeUnit,
         ): ScheduledFuture<*> {
             val task = RecordedTask(command, initialDelay, delay, unit)
+            recorded.add(task)
+            return task.future
+        }
+
+        override fun schedule(
+            command: Runnable,
+            delay: Long,
+            unit: TimeUnit,
+        ): ScheduledFuture<*> {
+            val task = RecordedTask(command, delay, 0, unit)
             recorded.add(task)
             return task.future
         }

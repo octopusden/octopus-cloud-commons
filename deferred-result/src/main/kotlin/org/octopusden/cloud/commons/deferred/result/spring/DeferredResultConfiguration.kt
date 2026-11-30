@@ -18,7 +18,7 @@ import java.util.concurrent.Executor
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledThreadPoolExecutor
 
-// RedissonClient and ObjectMapper are provided by the importing application, not by this library.
+// RedissonClient and ObjectMapper are provided by the importing application.
 @Suppress("SpringJavaInjectionPointsAutowiringInspection")
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(DeferredResultProperties::class)
@@ -56,8 +56,8 @@ class DeferredResultConfiguration {
 
     @Bean(name = [RENEWAL_SCHEDULER], destroyMethod = "shutdownNow")
     @ConditionalOnMissingBean(name = [RENEWAL_SCHEDULER])
-    fun deferredResultHeartbeatScheduler(): ScheduledExecutorService =
-        ScheduledThreadPoolExecutor(1) { task -> Thread(task, "deferred-result-heartbeat") }.apply {
+    fun deferredResultHeartbeatScheduler(properties: DeferredResultProperties): ScheduledExecutorService =
+        ScheduledThreadPoolExecutor(properties.heartbeatSchedulerPoolSize) { task -> Thread(task, "deferred-result-heartbeat") }.apply {
             removeOnCancelPolicy = true
         }
 

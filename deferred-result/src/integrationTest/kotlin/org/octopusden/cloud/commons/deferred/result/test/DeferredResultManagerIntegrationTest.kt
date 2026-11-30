@@ -18,6 +18,7 @@ import org.octopusden.cloud.commons.deferred.result.core.model.DeferredResultExc
 import org.octopusden.cloud.commons.deferred.result.core.model.DeferredResultStatus
 import org.octopusden.cloud.commons.deferred.result.core.model.PublishRetryPolicy
 import org.octopusden.cloud.commons.deferred.result.serialize.JacksonDeferredResultSerializer
+import org.octopusden.cloud.commons.deferred.result.storage.DeferredResultStorage
 import org.octopusden.cloud.commons.deferred.result.storage.ValkeyDeferredResultStorage
 import org.redisson.Redisson
 import org.redisson.api.RedissonClient
@@ -624,6 +625,39 @@ class DeferredResultManagerIntegrationTest {
         await().atMost(Duration.ofSeconds(10)).until { manager.get<String>(requestId, String::class.java) == null }
     }
 
+    @Test
+    @Timeout(60)
+    fun retriesPublishAfterTransientStorageFailure() {
+        val requestId = newRequestId()
+        val flaky = FlakyStorage(ValkeyDeferredResultStorage(redisson, NAMESPACE), completeProcessingFailures = 2)
+        val manager = newManager(storage = flaky)
+
+        manager.execute(requestId, String::class.java) { "value" }
+
+        await().atMost(Duration.ofSeconds(10)).until {
+            manager.get<String>(requestId, String::class.java)?.status == DeferredResultStatus.COMPLETED
+        }
+        assertEquals("value", manager.get<String>(requestId, String::class.java)?.result)
+    }
+
+    private class FlakyStorage(
+        private val delegate: DeferredResultStorage,
+        var completeProcessingFailures: Int,
+    ) : DeferredResultStorage by delegate {
+        override fun completeProcessing(
+            requestId: String,
+            expectedValue: String,
+            completedValue: String,
+            ttl: Duration,
+        ): Boolean {
+            if (completeProcessingFailures > 0) {
+                completeProcessingFailures--
+                error("transient valkey failure")
+            }
+            return delegate.completeProcessing(requestId, expectedValue, completedValue, ttl)
+        }
+    }
+
     private fun newManager(
         processingTtl: Duration = Duration.ofSeconds(30),
         resultTtl: Duration = RESULT_TTL,
@@ -631,9 +665,10 @@ class DeferredResultManagerIntegrationTest {
         executor: Executor = operationExecutor,
         publishRetry: PublishRetryPolicy = PublishRetryPolicy(maxAttempts = 3, delay = Duration.ofMillis(50)),
         redissonClient: RedissonClient = redisson,
+        storage: DeferredResultStorage = ValkeyDeferredResultStorage(redissonClient, NAMESPACE),
     ): DeferredResultManager =
         DefaultDeferredResultManager(
-            deferredResultStorage = ValkeyDeferredResultStorage(redissonClient, NAMESPACE),
+            deferredResultStorage = storage,
             serializer = JacksonDeferredResultSerializer(objectMapper),
             executor = executor,
             renewalScheduler = renewalScheduler,

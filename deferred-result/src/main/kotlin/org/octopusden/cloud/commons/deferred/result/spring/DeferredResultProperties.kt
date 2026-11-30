@@ -12,6 +12,7 @@ data class DeferredResultProperties(
     val cancelRetryInterval: Duration = Duration.ofSeconds(10),
     val publishRetry: PublishRetryPolicy = PublishRetryPolicy(),
     val executor: Executor = Executor(),
+    val heartbeatSchedulerPoolSize: Int = 1,
 ) {
     init {
         require(processingTtl.toMillis() > 0) {
@@ -22,6 +23,9 @@ data class DeferredResultProperties(
         }
         require(cancelRetryInterval.toMillis() > 0) {
             "deferred-result.cancel-retry-interval ($cancelRetryInterval) must be at least one millisecond"
+        }
+        require(heartbeatSchedulerPoolSize >= 1) {
+            "deferred-result.heartbeat-scheduler-pool-size ($heartbeatSchedulerPoolSize) must be at least 1"
         }
     }
 

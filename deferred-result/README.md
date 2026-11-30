@@ -65,3 +65,4 @@ All configuration properties use the `deferred-result` prefix.
 | `executor.core-pool-size` | `4` | Core number of threads in the operation executor. |
 | `executor.max-pool-size` | `8` | Maximum number of threads in the operation executor. |
 | `executor.queue-capacity` | `100` | Maximum number of queued operations. |
+| `heartbeat-scheduler-pool-size` | `1` | Thread pool size of the scheduler that renews markers and retries publication/cancellation. |
