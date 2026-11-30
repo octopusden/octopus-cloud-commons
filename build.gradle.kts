@@ -1,3 +1,6 @@
+import java.net.InetAddress
+import java.util.zip.CRC32
+
 plugins {
     java
     `maven-publish`
@@ -26,9 +29,11 @@ octopusQuality {
         enforceCentralPublications.set(true)
         centralPublications.set(
             setOf(
-                // Only this module publishes; the rest of the repository is internal.
                 ":octopus-security-common|mavenJava|" +
                     "org.octopusden.octopus-cloud-commons:octopus-security-common|" +
+                    "[jar, jar:javadoc, jar:sources]",
+                ":deferred-result|mavenJava|" +
+                    "org.octopusden.octopus-cloud-commons:deferred-result|" +
                     "[jar, jar:javadoc, jar:sources]",
             ),
         )
@@ -55,11 +60,19 @@ nexusPublishing {
     }
 }
 
-group = "org.octopusden.octopus-cloud-commons"
+val defaultVersion = "${
+    with(CRC32()) {
+        update(InetAddress.getLocalHost().hostName.toByteArray())
+        value
+    }
+}-SNAPSHOT"
 
 allprojects {
     dependencyLocking {
         lockAllConfigurations()
+    }
+    if (version == "unspecified") {
+        version = defaultVersion
     }
 }
 
@@ -75,6 +88,17 @@ subprojects {
     apply(plugin = "org.jlleitschuh.gradle.ktlint")
 
     group = "org.octopusden.octopus-cloud-commons"
+
+    // OKD integration-test parameters consumed by :deferred-result's oc-template configuration.
+    ext {
+        System.getenv().let {
+            set("testPlatform", it.getOrDefault("TEST_PLATFORM", properties["test.platform"]))
+            set("dockerRegistry", it.getOrDefault("DOCKER_REGISTRY", properties["docker.registry"]))
+            set("okdActiveDeadlineSeconds", it.getOrDefault("OKD_ACTIVE_DEADLINE_SECONDS", properties["okd.active-deadline-seconds"]))
+            set("okdProject", it.getOrDefault("OKD_PROJECT", properties["okd.project"]))
+            set("okdClusterDomain", it.getOrDefault("OKD_CLUSTER_DOMAIN", properties["okd.cluster-domain"]))
+        }
+    }
 
     java {
         withJavadocJar()
